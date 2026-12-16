@@ -12,6 +12,43 @@ import {
 } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
+const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === "true";
+
+const DEMO_PRODUCTS: PosProduct[] = [
+  { id: 1, sku: "POS-101", name: "Artisan Cold Brew Coffee", category: "Beverages", price_cents: 18000, gst_rate: 5, stock: 80 },
+  { id: 2, sku: "POS-102", name: "Wireless Mechanical Keyboard", category: "Electronics", price_cents: 349900, gst_rate: 18, stock: 24 },
+  { id: 3, sku: "POS-103", name: "Ergonomic Vertical Mouse", category: "Electronics", price_cents: 149900, gst_rate: 18, stock: 35 },
+  { id: 4, sku: "POS-104", name: "Premium Leather Desk Pad", category: "Stationery", price_cents: 89900, gst_rate: 12, stock: 42 },
+  { id: 5, sku: "POS-105", name: "Stainless Insulated Tumbler", category: "Lifestyle", price_cents: 64900, gst_rate: 12, stock: 55 },
+  { id: 6, sku: "POS-106", name: "65W GaN Fast Charger", category: "Electronics", price_cents: 199900, gst_rate: 18, stock: 30 },
+];
+
+const DEMO_INITIAL_ORDERS: PosOrder[] = [
+  {
+    id: 100,
+    receipt_number: `POS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-0100`,
+    cashier_name: "Deepak Giri",
+    customer_name: "Aarav Sharma",
+    payment_method: "upi",
+    subtotal_cents: 349900,
+    discount_cents: 0,
+    gst_cents: 62982,
+    total_cents: 412882,
+    sold_at: new Date().toISOString(),
+    items: [
+      {
+        id: 1,
+        sku: "POS-102",
+        name: "Wireless Mechanical Keyboard",
+        unit_price_cents: 349900,
+        gst_rate: 18,
+        quantity: 1,
+        gst_cents: 62982,
+        line_total_cents: 412882,
+      },
+    ],
+  },
+];
 
 interface PosProduct {
   id: number; sku: string; name: string; category: string;
@@ -49,6 +86,21 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const loadCatalog = useCallback(async () => {
+    if (DEMO_MODE) {
+      setProducts((prev) => (prev.length > 0 ? prev : DEMO_PRODUCTS));
+      setTodayOrders((prev) => (prev.length > 0 ? prev : DEMO_INITIAL_ORDERS));
+      setSummary((prev) =>
+        prev.orders_count > 0
+          ? prev
+          : {
+              orders_count: 1,
+              gross_sales_cents: 412882,
+              gst_collected_cents: 62982,
+              discounts_cents: 0,
+            }
+      );
+      return;
+    }
     const res = await fetch(`${API_BASE}/pos/catalog`);
     const json = await res.json();
     setProducts(json.products || []);
@@ -99,6 +151,56 @@ export default function App() {
 
   async function handleCheckout() {
     if (cart.length === 0) return;
+    if (DEMO_MODE) {
+      const orderItems: PosOrderItem[] = cart.map((c, idx) => {
+        const ratio = calc.subtotal > 0 ? (calc.subtotal - calc.discount) / calc.subtotal : 1;
+        const taxable = Math.round(c.product.price_cents * c.qty * ratio);
+        const gstCents = Math.round(taxable * (c.product.gst_rate / 100));
+        return {
+          id: idx + 1,
+          sku: c.product.sku,
+          name: c.product.name,
+          unit_price_cents: c.product.price_cents,
+          gst_rate: c.product.gst_rate,
+          quantity: c.qty,
+          gst_cents: gstCents,
+          line_total_cents: taxable + gstCents,
+        };
+      });
+      const newOrder: PosOrder = {
+        id: todayOrders.length + 101,
+        receipt_number: `POS-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${101 + todayOrders.length}`,
+        cashier_name: "Deepak Giri (Demo)",
+        customer_name: customerName || "Walk-in Customer",
+        payment_method: paymentMethod,
+        subtotal_cents: calc.subtotal,
+        discount_cents: calc.discount,
+        gst_cents: calc.gst,
+        total_cents: calc.total,
+        sold_at: new Date().toISOString(),
+        items: orderItems,
+      };
+      setProducts((prev) =>
+        prev.map((p) => {
+          const matched = cart.find((c) => c.product.id === p.id);
+          return matched ? { ...p, stock: Math.max(0, p.stock - matched.qty) } : p;
+        })
+      );
+      setTodayOrders((prev) => [newOrder, ...prev]);
+      setSummary((prev) => ({
+        orders_count: prev.orders_count + 1,
+        gross_sales_cents: prev.gross_sales_cents + calc.total,
+        gst_collected_cents: prev.gst_collected_cents + calc.gst,
+        discounts_cents: prev.discounts_cents + calc.discount,
+      }));
+      setCart([]);
+      setDiscountPct(0);
+      setCustomerName("");
+      setActiveReceipt(newOrder);
+      setToast(`Receipt ${newOrder.receipt_number} generated!`);
+      setTimeout(() => setToast(null), 4000);
+      return;
+    }
     const res = await fetch(`${API_BASE}/pos/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
